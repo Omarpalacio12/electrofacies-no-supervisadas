@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "Si utilizas este trabajo, puedes citarlo con estos datos."
+title: "Electrofacies no supervisadas a partir de registros de pozo"
+authors:
+  - family-names: "Palacio Ojeda"
+    given-names: "Omar Alejandro"
+license: MIT
