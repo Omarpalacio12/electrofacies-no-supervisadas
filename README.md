@@ -3,7 +3,7 @@
 **Omar Alejandro Palacio Ojeda**  
 Geólogo de la Universidad Industrial de Santander (UIS)
 
-Las electrofacies permiten agrupar intervalos de pozo con respuestas petrofísicas similares. Su interpretación ayuda a priorizar intervalos para estudios posteriores, reconocer cambios en las respuestas de los registros y descartar de una primera revisión aquellos grupos que no cumplen los criterios de interés. Estas decisiones requieren contrastar las agrupaciones con la geología y otras evidencias disponibles.
+Las electrofacies permiten agrupar intervalos de pozo con respuestas petrofísicas similares. Su interpretación puede ayudar a priorizar intervalos, reconocer cambios en las respuestas de los registros y descartar, en una primera revisión, los grupos que no cumplen los criterios de interés. Estas decisiones requieren contrastar las agrupaciones con la geología y otras evidencias disponibles.
 
 El flujo aplica transformaciones y escalado comunes a las curvas seleccionadas para identificar clústeres mediante K-Means, DBSCAN, GMM y SOM con K-Means. Los clústeres se interpretan como posibles electrofacies después de revisar su continuidad en profundidad, los diagramas cruzados, la coherencia petrofísica y el apoyo estadístico. La bitácora permite registrar esa revisión entre corridas.
 
