@@ -21,7 +21,7 @@ Los vacíos mayores y los extremos sin dos referencias permanecen ausentes. Su r
 
 ### Transformación y agrupamiento
 
-Los histogramas, los diagramas de caja y la matriz de correlación permiten revisar las distribuciones, los extremos y las relaciones entre los registros disponibles. Las curvas auxiliares y las propiedades derivadas se muestran para inspección y solo se usan en el agrupamiento si se seleccionan expresamente en `CURVAS_BASE`.
+Los histogramas, los diagramas de caja y la matriz de correlación permiten revisar la distribución, los extremos y las relaciones entre las curvas base seleccionadas en `CURVAS_BASE`. El calibre y el diámetro de broca se conservan para revisar el estado del hueco y no se utilizan en el agrupamiento.
 
 En un bloque común se eligen el transformador, el escalador y el tratamiento logarítmico de RD. Las distribuciones antes y después del procesamiento ayudan a revisar el efecto de esa elección. Las curvas en sus unidades originales se conservan para interpretar las figuras. El agrupamiento utiliza los datos transformados y escalados.
 
