@@ -31,6 +31,21 @@ def leer_registros(raiz=Path(".")):
         d = las.df().reset_index()
         d = d.rename(columns={d.columns[0]:"DEPTH"})
         d["WELL"] = str(las.well.WELL.value).strip().upper()
+        faltan = [c for c in CURVAS if c not in d.columns]
+        if faltan:
+            raise ValueError(f"{archivo.name} | {d['WELL'].iloc[0]}: faltan curvas {', '.join(faltan)}.")
+        # Los límites y las figuras usan API, fracción, g/cm³ y ohm·m.
+        unidades = {str(c.mnemonic).upper(): str(c.unit).strip().upper().replace(" ", "")
+                    for c in las.curves}
+        admitidas = {"GR": {"API", "GAPI"}, "NPHI": {"V/V", "DEC", "FRAC", "%", "PCT"},
+                     "RHOB": {"G/CC", "G/CM3", "G/CM^3", "G/C3"},
+                     "RD": {"OHM.M", "OHMM", "OHM-M", "OHM*M", "OHM·M", "ΩM"}}
+        for curva in CURVAS:
+            unidad = unidades.get(curva, "")
+            if unidad not in admitidas[curva]:
+                raise ValueError(f"{archivo.name}: revisar la unidad de {curva} ({unidad or 'sin unidad'}).")
+        if unidades["NPHI"] in {"%", "PCT"}:
+            d["NPHI"] = d["NPHI"] / 100
         bloques.append(d)
     datos = pd.concat(bloques, ignore_index=True).sort_values(["WELL","DEPTH"]).reset_index(drop=True)
     if datos.duplicated(["WELL","DEPTH"]).any():
@@ -47,6 +62,11 @@ def leer_registros(raiz=Path(".")):
         if datos.loc[m, "FORMATION"].notna().any():
             raise ValueError("Hay intervalos de formación solapados.")
         datos.loc[m, "FORMATION"] = t.FORMATION
+    sin_formacion = datos["FORMATION"].isna()
+    if sin_formacion.any():
+        casos = datos.loc[sin_formacion, ["WELL", "DEPTH"]].head(8)
+        detalle = "; ".join(f"{r.WELL} | {r.DEPTH:g} ft" for r in casos.itertuples())
+        raise ValueError("Hay muestras sin formación asignada. Revisar los topes. Primeros casos: " + detalle)
     return datos
 
 
@@ -75,13 +95,22 @@ def preparar(datos, curvas, transformador="yeo_johnson", escalador="standard", l
     faltan = set(curvas)-set(datos.columns)
     if faltan:
         raise ValueError(f"Faltan curvas: {sorted(faltan)}")
-    d = datos[curvas].replace([np.inf,-np.inf], np.nan).copy()
+    d = datos[curvas].apply(pd.to_numeric, errors="coerce").replace([np.inf,-np.inf], np.nan)
+    invalidos = d.isna()
     if log_rd and "RD" in curvas:
-        d.loc[d.RD <= 0, "RD"] = np.nan
-        d["RD"] = np.log10(d.RD)
-    d = d.dropna()
+        invalidos["RD"] |= d["RD"].le(0)
+    if invalidos.to_numpy().any():
+        casos = []
+        for idx in invalidos.index[invalidos.any(axis=1)][:8]:
+            curvas_invalidas = ", ".join(invalidos.columns[invalidos.loc[idx]])
+            casos.append(f"{datos.loc[idx, 'WELL']} | {datos.loc[idx, 'DEPTH']:g} ft | {curvas_invalidas}")
+        raise ValueError("Preparar entrenamiento: hay datos ausentes, no finitos o RD no positiva "
+                         "para log10. Corregir los intervalos antes de entrenar. "
+                         "Primeros casos: " + "; ".join(casos))
+    if log_rd and "RD" in curvas:
+        d["RD"] = np.log10(d["RD"])
     if len(d) < 10:
-        raise ValueError("No hay suficientes muestras completas.")
+        raise ValueError("No hay suficientes muestras para el entrenamiento.")
     x = d.to_numpy()
     if transformador == "yeo_johnson":
         x = PowerTransformer(method="yeo-johnson", standardize=False).fit_transform(x)
@@ -103,6 +132,7 @@ def preparar(datos, curvas, transformador="yeo_johnson", escalador="standard", l
 
 
 def evaluar(x, etiquetas, ruido=False):
+    # En DBSCAN se calculan las métricas sobre los grupos, sin la etiqueta de ruido -1.
     etiquetas = np.asarray(etiquetas)
     mask = etiquetas != -1 if ruido else np.ones(len(etiquetas), dtype=bool)
     x, lab = np.asarray(x)[mask], etiquetas[mask]
@@ -172,72 +202,3 @@ def som(x, size=12, iteraciones=15000, k=5, semilla=123):
     return neuron_groups[np.array(winners)], u, float(np.mean(errors)), float(np.mean(topo))
 
 
-PALETAS = {
-    "K-Means":["#197A60","#3D78B5","#D28A35","#79569B","#C45765","#64834D","#2D9D9D","#A16B45"],
-    "DBSCAN":["#A74360","#5A79AE","#C58D42","#587C69","#8368A5","#388F98","#AA6440","#74853D"],
-    "GMM":["#326B9D","#C16B3B","#58874C","#9257A0","#BC506E","#258E8C","#A08A39","#684E91"],
-    "SOM":["#7B60A9","#238C85","#C36E4A","#4E79A7","#8D913C","#B74F71","#64834D","#A16B45"]
-}
-
-
-def colores(modelo, etiquetas):
-    pal = PALETAS[modelo]
-    return {int(k):("#A4A8AB" if k == -1 else pal[int(k)%len(pal)]) for k in np.unique(etiquetas)}
-
-
-def perfil(datos, etiquetas, modelo, pozo=None):
-    d = datos.copy()
-    d["GRUPO"] = etiquetas
-    pozo = pozo or d.WELL.iloc[0]
-    d = d[d.WELL == pozo].sort_values("DEPTH")
-    pal = colores(modelo, etiquetas)
-    fig, ax = plt.subplots(1,6,figsize=(13,7),sharey=True,gridspec_kw={"width_ratios":[1,1,1,1,1,1]})
-    for i,(col,color) in enumerate(zip(["GR","NPHI","RHOB","RD"],["#31834e","#246caf","#c65348","#ad7834"])):
-        ax[i].plot(d[col],d.DEPTH,color=color,lw=.8)
-        ax[i].set_xlabel(f"{col} ({UNIDADES[col]})")
-        ax[i].grid(alpha=.2)
-    ax[3].set_xscale("log")
-    for _, tramo in d.groupby("FORMATION",dropna=True):
-        ax[4].axhspan(tramo.DEPTH.min(),tramo.DEPTH.max(),alpha=.15,color="#448675")
-        ax[4].text(.5,tramo.DEPTH.mean(),str(tramo.FORMATION.iloc[0]),ha="center",fontsize=8)
-    ax[4].set(xticks=[],xlabel="Formación",xlim=(0,1))
-    grupos = sorted(pal)
-    indices = {k:i for i,k in enumerate(grupos)}
-    valores = d.GRUPO.map(indices).to_numpy()[:,None]
-    bordes = np.r_[d.DEPTH.to_numpy()-.25, d.DEPTH.iloc[-1]+.25]
-    ax[5].pcolormesh([0,1], bordes, valores, cmap=ListedColormap([pal[k] for k in grupos]),
-                     vmin=-.5, vmax=len(grupos)-.5, shading="flat")
-    ax[5].set(xticks=[],xlabel="Clúster",xlim=(0,1))
-    ax[5].legend(handles=[Patch(color=pal[k],label=str(k)) for k in grupos],
-                 title="Grupo",fontsize=8,loc="upper right")
-    ax[0].set_ylabel("Profundidad (ft)"); ax[0].invert_yaxis()
-    fig.suptitle(f"{modelo} · {pozo}"); fig.tight_layout(); plt.show()
-
-
-CRUCES = [("NPHI","RHOB"),("RHOB","GR"),("GR","RD")]
-
-
-def cruces(datos, etiquetas, modelo, pares=CRUCES):
-    pal = colores(modelo, etiquetas)
-    fig, axes = plt.subplots(1,len(pares),figsize=(5*len(pares),4), squeeze=False)
-    for ax,(a,b) in zip(axes[0],pares):
-        for k in np.unique(etiquetas):
-            m = etiquetas == k
-            ax.scatter(datos.loc[m,a],datos.loc[m,b],s=7,alpha=.55,color=pal[k],label=str(k))
-        if b == "RD": ax.set_yscale("log")
-        ax.set(xlabel=f"{a} ({UNIDADES.get(a,'')})",ylabel=f"{b} ({UNIDADES.get(b,'')})",title=f"{a} vs {b}")
-        ax.grid(alpha=.2)
-    axes[-1,-1].legend(title="Grupo",fontsize=8)
-    fig.suptitle(modelo); fig.tight_layout(); plt.show()
-
-
-def cajas(datos, etiquetas, modelo, propiedades):
-    pal = colores(modelo, etiquetas)
-    grupos = sorted(pal)
-    fig, axes = plt.subplots(1,len(propiedades),figsize=(4*len(propiedades),4),squeeze=False)
-    for ax, col in zip(axes[0],propiedades):
-        arrays = [datos.loc[etiquetas == k,col].dropna().to_numpy() for k in grupos]
-        cajas = ax.boxplot(arrays, patch_artist=True, showfliers=False, tick_labels=[str(k) for k in grupos])
-        for caja,k in zip(cajas["boxes"],grupos): caja.set_facecolor(pal[k])
-        ax.set(title=col,xlabel="Clúster",ylabel=UNIDADES.get(col,col)); ax.grid(axis="y",alpha=.2)
-    fig.suptitle(f"{modelo} · propiedades por grupo"); fig.tight_layout(); plt.show()
